@@ -33,9 +33,15 @@ TRAILER_BOXES = (b'bdve', b'crpt', b'size')
 # --------------------------------------------------------------------------- ffmpeg
 
 def find_ffmpeg(ffmpeg: str | None = None, ffprobe: str | None = None) -> tuple[str, str]:
-    """定位 ffmpeg/ffprobe：显式参数 > PATH > 常见安装位置。"""
+    """定位 ffmpeg/ffprobe：显式参数 > 打包自带 > PATH > 常见安装位置。"""
     if ffmpeg and ffprobe:
         return ffmpeg, ffprobe
+    if getattr(sys, 'frozen', False):
+        base = Path(getattr(sys, '_MEIPASS', Path(sys.executable).parent))
+        for d in (base / 'bin', base):
+            exe = d / 'ffmpeg.exe'
+            if exe.exists():
+                return str(exe), str(d / 'ffprobe.exe')
     if which('ffmpeg') and which('ffprobe'):
         return 'ffmpeg', 'ffprobe'
     patterns = [
@@ -247,10 +253,111 @@ def handle(src: Path, args, ffmpeg: str, ffprobe: str, keystore: dict[str, bytes
     print('  ->', dst.name, '| 解码报错行数', decode_errors(ffmpeg, dst), '（0 = 完全干净）')
 
 
+def setup_console() -> None:
+    """Windows 控制台默认是 GBK，中文和符号会乱码或直接报错，这里切到 UTF-8。"""
+    if sys.platform != 'win32':
+        return
+    try:
+        import ctypes
+
+        k = ctypes.windll.kernel32
+        k.SetConsoleOutputCP(65001)
+        k.SetConsoleCP(65001)
+    except Exception:
+        pass
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
+
+
+def draft_roots() -> list[Path]:
+    """剪映/CapCut 默认草稿目录，可能不存在，存在才返回。"""
+    home = Path.home()
+    cands = [
+        home / 'AppData/Local/JianyingPro/User Data/Projects/com.lveditor.draft',
+        home / 'AppData/Local/CapCut/User Data/Projects/com.lveditor.draft',
+        home / 'Movies/CapCut/User Data/Projects/com.lveditor.draft',
+    ]
+    return [c for c in cands if c.is_dir()]
+
+
+def recent_draft_dirs() -> list[Path]:
+    """从剪映自己的日志里翻出最近打开过的草稿目录（用户改过草稿路径时靠它）。"""
+    out: list[Path] = []
+    bases = [Path.home() / 'AppData/Local/JianyingPro', Path.home() / 'AppData/Local/CapCut']
+    for base in bases:
+        log = base / 'User Data/Log/draft_acion_watch.json'
+        if not log.exists():
+            continue
+        try:
+            lines = log.read_text(encoding='utf-8', errors='ignore').splitlines()[-800:]
+        except OSError:
+            continue
+        for line in reversed(lines):
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            for key in ('new_draft_info', 'old_draft_info'):
+                p = (obj.get(key) or {}).get('draft_folder_path')
+                if not p or '.recycle_bin' in p:
+                    continue
+                d = Path(p)
+                if d.is_dir() and d not in out:
+                    out.append(d)
+    return out
+
+
+def scan_combinations() -> list[Path]:
+    """扫出草稿目录里所有待还原的复合片段文件。"""
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for root in draft_roots() + recent_draft_dirs():
+        for f in root.rglob('Resources/combination/*.mp4'):
+            if '.alpha.mp4' in f.name or f in seen:
+                continue
+            seen.add(f)
+            found.append(f)
+    return found
+
+
+def ask_targets() -> list[str]:
+    """没给参数时，问用户要处理什么。"""
+    print('把视频文件直接拖到这个窗口里，然后按回车。')
+    print('（也可以拖它所在的文件夹，或者直接回车让我自己找剪映草稿）')
+    while True:
+        try:
+            raw = input('\n> ').strip().strip('"').strip("'")
+        except (EOFError, KeyboardInterrupt):
+            raise SystemExit('\n已取消')
+        if raw:
+            return [raw]
+        found = scan_combinations()
+        if not found:
+            print('没在默认草稿目录里找到复合片段。')
+            print('请先按 README 的「先让剪映生成这个文件」操作一遍，或者直接把文件拖进来。')
+            continue
+        print('\n找到这些，输入编号（多个用空格隔开，回车=全部）：')
+        for i, f in enumerate(found, 1):
+            print('  %2d) %s' % (i, f))
+        try:
+            sel = input('> ').strip()
+        except (EOFError, KeyboardInterrupt):
+            raise SystemExit('\n已取消')
+        if not sel:
+            return [str(f) for f in found]
+        picked = [found[int(s) - 1] for s in sel.split() if s.isdigit() and 0 < int(s) <= len(found)]
+        if picked:
+            return [str(p) for p in picked]
+        print('编号不对，重来。')
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         description='把剪映打不开的复合片段视频，还原成能正常播放的 MP4')
-    ap.add_argument('targets', nargs='+', help='要处理的 mp4 文件，或者装着它们的文件夹')
+    ap.add_argument('targets', nargs='*', help='要处理的 mp4 文件，或者装着它们的文件夹')
     ap.add_argument('--params', nargs=3, metavar=('STEP', 'LENGTH', 'KEY'),
                     type=lambda s: int(s, 0), help='已经知道参数时直接用，跳过推算')
     ap.add_argument('--key-store', metavar='DRAFT_DIR',
@@ -259,6 +366,14 @@ def main() -> None:
     ap.add_argument('--ffmpeg', help='ffmpeg 路径')
     ap.add_argument('--ffprobe', help='ffprobe 路径')
     args = ap.parse_args()
+
+    setup_console()
+    interactive = not args.targets
+    if interactive:
+        print('=' * 56)
+        print(' bdve-unlock —— 把剪映的复合片段缓存还原成能播的 MP4')
+        print('=' * 56)
+        args.targets = ask_targets()
 
     ffmpeg, ffprobe = find_ffmpeg(args.ffmpeg, args.ffprobe)
     keystore: dict[str, bytes] = {}
@@ -271,10 +386,19 @@ def main() -> None:
         p = Path(t)
         files += sorted(p.rglob('*.mp4')) if p.is_dir() else [p]
 
+    if not files:
+        print('没找到要处理的 mp4 文件。')
+
     for f in files:
         if f.name.endswith('_decrypted.mp4') or f.name.startswith('_decrypt_tmp'):
             continue
         handle(f, args, ffmpeg, ffprobe, keystore)
+
+    if interactive:
+        try:
+            input('\n处理完了，按回车键关闭窗口…')
+        except (EOFError, KeyboardInterrupt):
+            pass
 
 
 if __name__ == '__main__':

@@ -25,3 +25,10 @@ venv/
 .idea/
 .DS_Store
 Thumbs.db
+
+# 打包相关（二进制不进仓库）
+bin/
+dist/
+build/
+*.spec
+*.exe

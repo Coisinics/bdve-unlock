@@ -104,6 +104,19 @@ python bdve_unlock.py "D:/JianyingPro Drafts/你的草稿名/Resources/combinati
 
 ## 需要装什么
 
+### 方式一：下载 exe（推荐，什么都不用装）
+
+到 [Releases](../../releases) 页面下载 `bdve-unlock.exe`，双击运行。
+
+- 把 `combination` 文件夹直接**拖进窗口**按回车，它会把里面能处理的都处理掉
+- 或者什么都不输直接回车，它会自己去找剪映的草稿目录，列出找到的文件让你选编号
+
+处理完的文件就在原文件旁边，名字后面多了 `_decrypted`。
+
+> exe 有 170 多 MB，因为里面塞了 ffmpeg。第一次运行会在临时目录解压，等十几秒是正常的。
+
+### 方式二：跑源码（要自己装环境）
+
 1. **Python**（3.9 以上）——[python.org](https://www.python.org/downloads/) 下载安装，装的时候记得勾上 "Add Python to PATH"
 2. **ffmpeg**——[ffmpeg.org](https://ffmpeg.org/download.html) 下载解压后，把 `bin` 文件夹加到系统环境变量 PATH 里
 
