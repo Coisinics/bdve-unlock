@@ -1,26 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""BDVE Type 1 缓存解析器 —— 把剪映/CapCut 的加密预合成缓存还原成普通 MP4。
+"""把剪映打不开的复合片段视频，还原成能正常播放的 MP4。
 
-背景：剪映在生成"复合片段 / 预合成"时，会把预览缓存做一层字节级混淆后写盘，
-表现为文件在外部播放器里花屏、撕裂或干脆打不开。本工具按公开的 BDVE Type 1
-格式把混淆层去掉，并重新封装成可播放文件（不重编码，画质零损失）。
-
-文件结构
-    [ MP4 主体（周期 XOR 混淆） ][ 68 字节尾部：bdve > crpt > size ]
-
-混淆规则
-    offset % step < length   ->  该字节 ^ key
-    其余字节原样保留
-尾部 crpt 内 32 字节摘要用于自校验：
-    digest = SHA-256( BE32(step) || BE32(length) || key )
+剪映做"复合片段"时会生成一个预览文件，这个文件被做过一层处理，
+普通播放器打开会花屏或者报错。本工具把那层处理去掉，
+再把文件重新打包成能播的样子——不重新压缩，画质一点不损失。
 
 用法
-    python bdve_unlock.py <加密mp4 | 目录> [...]
-    python bdve_unlock.py --params 313050 252983 0x82 <文件>    # 已知参数，跳过拟合
-    python bdve_unlock.py --key-store <草稿目录> <文件>          # 从 crypto_key_store.dat 取候选 key
+    python bdve_unlock.py <文件或文件夹> [...]
+    python bdve_unlock.py --params 313050 252983 0x82 <文件>   # 已经知道参数时用
+    python bdve_unlock.py --key-store <草稿目录> <文件>         # 顺便读一下草稿里的密钥记录
 
-输出：与源文件同目录的 <名字>_decrypted.mp4；无 bdve 尾部的文件直接原样重封装。
+处理好的文件会放在原文件旁边，名字后面多一个 _decrypted。
+每次跑完都会把结果整片解码检查一遍，最后显示的那行是 0 就说明没问题。
 """
 from __future__ import annotations
 
@@ -257,13 +249,13 @@ def handle(src: Path, args, ffmpeg: str, ffprobe: str, keystore: dict[str, bytes
 
 def main() -> None:
     ap = argparse.ArgumentParser(
-        description='BDVE Type 1 缓存解析器：还原剪映/CapCut 加密的预合成缓存')
-    ap.add_argument('targets', nargs='+', help='加密 mp4 文件或目录')
+        description='把剪映打不开的复合片段视频，还原成能正常播放的 MP4')
+    ap.add_argument('targets', nargs='+', help='要处理的 mp4 文件，或者装着它们的文件夹')
     ap.add_argument('--params', nargs=3, metavar=('STEP', 'LENGTH', 'KEY'),
-                    type=lambda s: int(s, 0), help='已知参数，跳过拟合')
+                    type=lambda s: int(s, 0), help='已经知道参数时直接用，跳过推算')
     ap.add_argument('--key-store', metavar='DRAFT_DIR',
-                    help='从草稿目录的 crypto_key_store.dat 读取候选 key')
-    ap.add_argument('--max-step', type=int, default=4_000_000, help='拟合上限（默认 4e6）')
+                    help='顺便读一下草稿目录里的密钥记录（可选）')
+    ap.add_argument('--max-step', type=int, default=4_000_000, help='推算上限，一般不用改')
     ap.add_argument('--ffmpeg', help='ffmpeg 路径')
     ap.add_argument('--ffprobe', help='ffprobe 路径')
     args = ap.parse_args()
