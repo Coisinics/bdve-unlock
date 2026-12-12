@@ -1,0 +1,27 @@
+# 媒体与产物：只发布源码
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3
+*.aac
+
+# 运行产物
+output/
+_smoke/
+test/
+*_decrypted.mp4
+_decrypt_tmp.mp4
+_tentative.mp4
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
